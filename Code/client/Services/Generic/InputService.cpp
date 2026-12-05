@@ -415,6 +415,17 @@ LRESULT CALLBACK InputService::WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         s_pOverlay->SetActive(true);
         pRenderer->SetCursorVisible(true);
     }
+    // The game and the overlay draw their own cursors, so the Windows one stays hidden over the game window. Hiding it
+    // only on overlay toggles (SetUIActive) wasn't enough: switching between fullscreen and windowed showed it again.
+    else if (uMsg == WM_SETCURSOR && LOWORD(lParam) == HTCLIENT)
+    {
+        SetCursor(nullptr);
+        return 1; // handled: the game's window procedure would set the class cursor
+    }
+    else if (uMsg == WM_SIZE || uMsg == WM_DISPLAYCHANGE || (uMsg == WM_ACTIVATEAPP && wParam))
+    {
+        SetCursor(nullptr);
+    }
     else if (uMsg == WM_INPUTLANGCHANGE)
     {
         s_currentACP = GetRealACP();

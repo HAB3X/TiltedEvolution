@@ -26,6 +26,9 @@ void ImguiService::Create(RenderSystemD3D11* apRenderSystem, HWND aHwnd)
     // init platform
     if (!ImGui_ImplWin32_Init(aHwnd))
         spdlog::error("Failed to initialize Imgui-Win32");
+    // The Windows cursor stays hidden over the game (InputService::WndProc); ImGui would otherwise set the arrow
+    // cursor every frame, overlay open or not.
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
 
     ImGui_ImplDX11_Init(apRenderSystem->GetDevice(), apRenderSystem->GetDeviceContext());
 }
