@@ -14,8 +14,11 @@
 #include <World.h>
 
 #include "Games/Skyrim/Interface/MenuControls.h"
+#include "Systems/OverlayToggleLatch.h"
 
 static OverlayService* s_pOverlay = nullptr;
+static OverlayToggleLatch s_toggleLatch;
+static size_t s_toggleKeyConnection = 0;
 static UINT s_currentACP = CP_ACP;
 
 void ForceKillAllInput()
@@ -193,20 +196,16 @@ void ProcessKeyboard(uint16_t aKey, uint16_t aScanCode, cef_key_event_type_t aTy
 
     if (aType != KEYEVENT_CHAR && (IsToggleKey(aKey) || (IsDisableKey(aKey) && active)))
     {
-        // Only a release that follows a press toggles; some input stacks report a release twice.
-        static bool s_togglePressed = false;
-
         if (!overlay.GetInGame())
         {
             TiltedPhoques::DInputHook::Get().SetEnabled(false);
         }
         else if (aType == KEYEVENT_RAWKEYDOWN || aType == KEYEVENT_KEYDOWN)
         {
-            s_togglePressed = true;
+            s_toggleLatch.Press();
         }
-        else if (aType == KEYEVENT_KEYUP && s_togglePressed)
+        else if (aType == KEYEVENT_KEYUP && s_toggleLatch.Release())
         {
-            s_togglePressed = false;
             SetUIActive(overlay, pRenderer, !active);
         }
     }
@@ -429,9 +428,19 @@ InputService::InputService(OverlayService& aOverlay) noexcept
 {
     s_pOverlay = &aOverlay;
     s_currentACP = GetRealACP();
+
+    // The press that opens the overlay reaches only the DirectInput hook (see OverlayToggleLatch)
+    auto& dinput = TiltedPhoques::DInputHook::Get();
+    s_toggleKeyConnection = dinput.OnKeyPress.Connect(
+        [](unsigned long aKey)
+        {
+            if (TiltedPhoques::DInputHook::Get().IsToggleKey(aKey))
+                s_toggleLatch.Press();
+        });
 }
 
 InputService::~InputService() noexcept
 {
+    TiltedPhoques::DInputHook::Get().OnKeyPress.Disconnect(s_toggleKeyConnection);
     s_pOverlay = nullptr;
 }
