@@ -635,8 +635,13 @@ void CharacterService::OnReferencesMoveRequest(const PacketEvent<ClientReference
             continue;
         }
 
+        // Movement can arrive out of order, so a packet a little older than the stored one is dropped. Only a little:
+        // each owner stamps ticks from its own synchronized clock, and clients differ by their half-RTT estimates (over
+        // a second on the internet), so a new owner's ticks can be older than the previous owner's. Rejecting all of
+        // them pinned the NPC until the clocks caught up. (Chaos Factory Team, ca58407a9 and 39d12056e)
         auto& movementComponent = view.get<MovementComponent>(*itor);
-        if (message.Tick <= movementComponent.Tick)
+        constexpr uint64_t kReorderWindowMs = 1000;
+        if (message.Tick <= movementComponent.Tick && movementComponent.Tick - message.Tick < kReorderWindowMs)
             continue;
 
         auto& cellIdComponent = view.get<CellIdComponent>(*itor);
@@ -1152,6 +1157,9 @@ bool CharacterService::TransferOwnership(Player* apPlayer, const entt::entity aE
     notify.LeveledNpcPickId = view.get<CharacterComponent>(*it).LeveledNpcPickId.Id;
 
     ownerComponent.SetOwner(apPlayer);
+    // The new owner's clock starts its own tick sequence (see OnReferencesMoveRequest)
+    if (auto* pMovement = m_world.try_get<MovementComponent>(aEntity))
+        pMovement->Tick = 0;
     ownerComponent.OwnershipEpoch = newEpoch;
     ownerComponent.Release();
     if (aResetInvalidOwners)
