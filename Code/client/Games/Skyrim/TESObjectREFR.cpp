@@ -261,35 +261,56 @@ void TESObjectREFR::LoadAnimationVariables(const AnimationVariables& aVariables)
             if (!pVariableSet)
                 return;
 
+            // Variables are synced by slot. The owner's descriptor has fewer slots when its behavior is unmodded and ours
+            // is modded, or none when its graph has no descriptor. Slots it didn't send keep this graph's own values: zeros
+            // there would override the game's animation of a variable the owner never synced.
+            const auto cBooleanCount = std::min(pDescriptor->BooleanLookUpTable.size(), aVariables.Booleans.size());
+            const auto cFloatCount = std::min(pDescriptor->FloatLookupTable.size(), aVariables.Floats.size());
+            const auto cIntegerCount = std::min(pDescriptor->IntegerLookupTable.size(), aVariables.Integers.size());
+
+            if (cBooleanCount != pDescriptor->BooleanLookUpTable.size() || cFloatCount != pDescriptor->FloatLookupTable.size() ||
+                cIntegerCount != pDescriptor->IntegerLookupTable.size())
+            {
+                // Once per descriptor and slot counts: this runs every frame for every remote actor
+                static TiltedPhoques::Set<uint64_t> s_loggedMismatches;
+                const uint64_t cKey = pExtendedActor->GraphDescriptorHash ^ (aVariables.Booleans.size() << 42) ^ (aVariables.Floats.size() << 21) ^ aVariables.Integers.size();
+                if (s_loggedMismatches.insert(cKey).second)
+                    spdlog::warn("Behavior variables of remote actor {:X} don't match graph descriptor {}: received {}/{}/{} booleans/floats/integers, "
+                                 "expected {}/{}/{}; the missing ones keep the local animation",
+                                 pActor->formID, pExtendedActor->GraphDescriptorHash, aVariables.Booleans.size(), aVariables.Floats.size(),
+                                 aVariables.Integers.size(), pDescriptor->BooleanLookUpTable.size(), pDescriptor->FloatLookupTable.size(),
+                                 pDescriptor->IntegerLookupTable.size());
+            }
+
             // Never write into a variable whose word is an index: a wrong descriptor would turn the synced value into an
             // out-of-bounds index that Havok reads later, when it copies the variable to a bound node.
-            for (size_t i = 0; i < pDescriptor->BooleanLookUpTable.size(); ++i)
+            for (size_t i = 0; i < cBooleanCount; ++i)
             {
                 const auto idx = pDescriptor->BooleanLookUpTable[i];
 
                 if (pVariableSet->size > idx && pBehaviorGraph->IsWordVariable(idx))
                 {
-                    pVariableSet->data[idx] = aVariables.Booleans.size() > i ? aVariables.Booleans[i] : false;
+                    pVariableSet->data[idx] = aVariables.Booleans[i];
                 }
             }
 
-            for (size_t i = 0; i < pDescriptor->FloatLookupTable.size(); ++i)
+            for (size_t i = 0; i < cFloatCount; ++i)
             {
                 const auto idx = pDescriptor->FloatLookupTable[i];
 
                 if (pVariableSet->size > idx && pBehaviorGraph->IsWordVariable(idx))
                 {
-                    *reinterpret_cast<float*>(&pVariableSet->data[idx]) = aVariables.Floats.size() > i ? aVariables.Floats[i] : 0.f;
+                    *reinterpret_cast<float*>(&pVariableSet->data[idx]) = aVariables.Floats[i];
                 }
             }
 
-            for (size_t i = 0; i < pDescriptor->IntegerLookupTable.size(); ++i)
+            for (size_t i = 0; i < cIntegerCount; ++i)
             {
                 const auto idx = pDescriptor->IntegerLookupTable[i];
 
                 if (pVariableSet->size > idx && pBehaviorGraph->IsWordVariable(idx))
                 {
-                    *reinterpret_cast<uint32_t*>(&pVariableSet->data[idx]) = aVariables.Integers.size() > i ? aVariables.Integers[i] : 0;
+                    *reinterpret_cast<uint32_t*>(&pVariableSet->data[idx]) = aVariables.Integers[i];
                 }
             }
         }
