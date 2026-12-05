@@ -4,7 +4,8 @@
 	branch = mac
 [submodule "Libraries/TiltedUI"]
 	path = Libraries/TiltedUI
-	url = https://github.com/jotagalindo/TiltedUI
+	url = https://github.com/HAB3X/TiltedUI
+	branch = plus
 [submodule "Libraries/TiltedConnect"]
 	path = Libraries/TiltedConnect
 	url = https://github.com/HAB3X/TiltedConnect
