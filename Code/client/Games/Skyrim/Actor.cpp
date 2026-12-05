@@ -739,11 +739,20 @@ void Actor::SetMagicEquipment(const MagicEquipment& acEquipment) noexcept
 
 void Actor::SetActorValues(const ActorValues& acActorValues) noexcept
 {
+    // Never another game's Invisibility: invisibility spells aren't shared either (MagicService), and a value left
+    // over on the other game (an effect that didn't end there) drew its player invisible here, though they could be
+    // hit. Only a player's spawn sends all values; others send health, stamina and magicka.
     for (auto& value : acActorValues.ActorMaxValuesList)
-        ForceActorValue(ActorValueOwner::ForceMode::PERMANENT, value.first, value.second);
+    {
+        if (value.first != ActorValueInfo::kInvisibility)
+            ForceActorValue(ActorValueOwner::ForceMode::PERMANENT, value.first, value.second);
+    }
 
     for (auto& value : acActorValues.ActorValuesList)
-        ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, value.first, value.second);
+    {
+        if (value.first != ActorValueInfo::kInvisibility)
+            ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, value.first, value.second);
+    }
 }
 
 void Actor::SetFactions(const Factions& acFactions) noexcept

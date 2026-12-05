@@ -65,6 +65,10 @@ export class SkyrimtogetherMock extends EventEmitter implements SkyrimTogether {
     console.log(`name tags ${enabled}`);
   }
 
+  togglePvp(): void {
+    console.log('toggle pvp');
+  }
+
   // A vote as the server would run it, with one other player saying yes after a second
   startVote(kind: number, targetId: number): void {
     const id = Date.now() % 1000;

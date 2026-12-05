@@ -72,11 +72,43 @@ LocalServerService::~LocalServerService() noexcept
 {
     if (m_process)
         CloseHandle(m_process);
+    if (m_input)
+        CloseHandle(m_input);
 }
 
 bool LocalServerService::IsRunning() const noexcept
 {
     return m_process && WaitForSingleObject(m_process, 0) == WAIT_TIMEOUT;
+}
+
+bool LocalServerService::SendCommand(const std::string& acCommand) const noexcept
+{
+    if (!m_input || !IsRunning())
+        return false;
+
+    const std::string cLine = acCommand + "\n";
+    DWORD written = 0;
+    const bool cSent = WriteFile(m_input, cLine.data(), static_cast<DWORD>(cLine.size()), &written, nullptr) && written == cLine.size();
+    spdlog::info("[LocalServer]: {} {}", cSent ? "sent the server" : "couldn't send the server", acCommand);
+    return cSent;
+}
+
+void LocalServerService::TogglePvp() const noexcept
+{
+    auto& overlay = m_world.GetOverlayService();
+    if (!IsRunning())
+    {
+        overlay.SendSystemMessage("Only the host can turn PvP on or off, with /pvp in their game.");
+        return;
+    }
+    if (m_classic)
+    {
+        overlay.SendSystemMessage("A classic game keeps the PvP choice it was hosted with.");
+        return;
+    }
+    // The server tells every player the new setting; TransportService shows it in chat
+    if (!SendCommand("TogglePvp"))
+        overlay.SendSystemMessage("Couldn't reach your server to change PvP.");
 }
 
 void LocalServerService::Host(const HostSettings& acSettings) noexcept
@@ -215,13 +247,16 @@ bool LocalServerService::Start(const HostSettings& acSettings) noexcept
     ResumeThread(process.hThread);
     CloseHandle(process.hThread);
     m_process = process.hProcess;
+    if (m_input)
+        CloseHandle(m_input);
+    m_input = inWrite;
     m_classic = cClassic;
 
     spdlog::info("[LocalServer]: started the {} server on port {}, host world {}, require mods {}, pause in menus {}, shared quests {}", cClassic ? "classic" : "Plus", m_port,
                  acSettings.HostWorld, acSettings.RequireMods, acSettings.PauseInMenus, acSettings.SharedQuestTypes);
 
     // Reads the server's output for as long as it runs: it would stop when the pipe fills up. Its stdin stays open
-    // here (inWrite is never closed), so that it doesn't see the end of its input.
+    // here (m_input, which also takes /pvp), so that it doesn't see the end of its input.
     std::thread(
         [outRead, password = acSettings.Password, port = m_port]()
         {

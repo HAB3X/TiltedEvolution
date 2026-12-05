@@ -56,6 +56,10 @@ struct LocalServerService
     // Sends the overlay the mods friends need when the host requires theirs (a hostMods event with their names)
     void SendHostMods() const noexcept;
 
+    // /pvp in chat: the host turns PvP on or off for everyone while playing (the server's TogglePvp, which tells every
+    // player). Plus servers started from this game only
+    void TogglePvp() const noexcept;
+
 private:
     // The host's loaded plugins that friends can be required to have (not the game's own), with their sizes
     static std::vector<RequiredMods::Listed> HostMods() noexcept;
@@ -65,9 +69,13 @@ private:
     bool WriteRequiredMods() const noexcept;
     void Connect(const std::string& acPassword) const noexcept;
     void Fail(const std::string& acReason) const noexcept;
+    // Types a console command into the server this game started
+    bool SendCommand(const std::string& acCommand) const noexcept;
 
     World& m_world;
     HANDLE m_process{};
+    // The server's console input, kept open for the whole game so that it never sees the end of its input
+    HANDLE m_input{};
     uint16_t m_port{};
     // Which server m_process is
     bool m_classic{};

@@ -583,6 +583,11 @@ interface SkyrimTogether {
   setNameTags(enabled: boolean): void;
 
   /**
+   * The host turns PvP on or off for everyone (/pvp); the game says what changed in chat.
+   */
+  togglePvp(): void;
+
+  /**
    * Answer a host world server's offer: join the host's world, or keep this one and leave.
    */
   answerHostWorld(join: boolean): void;

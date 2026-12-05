@@ -25,6 +25,16 @@
 
 #include <misc/ActorValueOwner.h>
 
+namespace
+{
+// Another player's character here: their Invisibility isn't applied, see Actor::SetActorValues
+bool IsOtherPlayer(Actor* apActor) noexcept
+{
+    const ActorExtension* pExtension = apActor->GetExtension();
+    return pExtension && pExtension->IsRemotePlayer();
+}
+} // namespace
+
 ActorValueService::ActorValueService(World& aWorld, entt::dispatcher& aDispatcher, TransportService& aTransport) noexcept
     : m_world(aWorld)
     , m_dispatcher(aDispatcher)
@@ -330,8 +340,8 @@ void ActorValueService::OnActorValueChanges(const NotifyActorValueChanges& acMes
 
     for (const auto& [key, value] : acMessage.Values)
     {
-        // Syncing dragon souls triggers "Dragon soul collected" event
-        if (key == ActorValueInfo::kDragonSouls || key == ActorValueInfo::kHealth)
+        // Syncing dragon souls triggers "Dragon soul collected" event. Another player's Invisibility isn't applied.
+        if (key == ActorValueInfo::kDragonSouls || key == ActorValueInfo::kHealth || (key == ActorValueInfo::kInvisibility && IsOtherPlayer(pActor)))
             continue;
 
         spdlog::debug("Actor value update, server ID: {:X}, key: {}, value: {}", acMessage.Id, key, value);
@@ -359,7 +369,7 @@ void ActorValueService::OnActorMaxValueChanges(const NotifyActorMaxValueChanges&
 
     for (const auto& [key, value] : acMessage.Values)
     {
-        if (key == ActorValueInfo::kDragonSouls)
+        if (key == ActorValueInfo::kDragonSouls || (key == ActorValueInfo::kInvisibility && IsOtherPlayer(pActor)))
             continue;
 
         spdlog::debug("Actor max value update, server ID: {:X}, key: {}, value: {}", acMessage.Id, key, value);

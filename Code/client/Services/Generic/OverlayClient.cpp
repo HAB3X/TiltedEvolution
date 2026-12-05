@@ -159,6 +159,10 @@ bool OverlayClient::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser, CefR
             const bool enabled = eventArgs->GetBool(0);
             World::Get().GetRunner().Queue([enabled]() { World::Get().ctx().at<NameTagService>().SetEnabled(enabled); });
         }
+        else if (eventName == "togglePvp")
+        {
+            World::Get().GetRunner().Queue([]() { World::Get().ctx().at<LocalServerService>().TogglePvp(); });
+        }
         else if (eventName == "moderatePlayer")
         {
             RequestModeratePlayer request;

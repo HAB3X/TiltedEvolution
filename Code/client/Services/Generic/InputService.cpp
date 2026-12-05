@@ -424,14 +424,7 @@ LRESULT CALLBACK InputService::WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
     }
     else if (uMsg == WM_SIZE || uMsg == WM_DISPLAYCHANGE || (uMsg == WM_ACTIVATEAPP && wParam))
     {
-        // Logged so stalls in the log can be matched with alt-tabs and display mode switches (exclusive fullscreen)
-        if (uMsg != WM_SIZE)
-            spdlog::info("Window: {}", uMsg == WM_DISPLAYCHANGE ? "display mode changed" : "activated");
         SetCursor(nullptr);
-    }
-    else if (uMsg == WM_ACTIVATEAPP)
-    {
-        spdlog::info("Window: deactivated");
     }
     else if (uMsg == WM_INPUTLANGCHANGE)
     {

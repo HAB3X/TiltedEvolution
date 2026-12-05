@@ -132,6 +132,12 @@ export class ChatService {
     },
   };
 
+  /** The host turns PvP on or off for everyone; the game answers in chat */
+  private Pvp: Command = {
+    name: 'pvp',
+    executor: async () => skyrimtogether.togglePvp(),
+  };
+
   private Mute: Command = {
     name: 'mute',
     executor: async args => this.toggleMute(args.join(' '), true),
@@ -166,6 +172,7 @@ export class ChatService {
     this.CommandHandler.register(this.LocalChat);
     this.CommandHandler.register(this.PartyChat);
     this.CommandHandler.register(this.NameTags);
+    this.CommandHandler.register(this.Pvp);
     this.CommandHandler.register(this.Mute);
     this.CommandHandler.register(this.Unmute);
   }

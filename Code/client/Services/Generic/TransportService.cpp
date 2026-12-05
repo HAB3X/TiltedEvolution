@@ -454,6 +454,10 @@ void TransportService::HandleAuthenticationResponse(const AuthenticationResponse
 
 void TransportService::HandleNotifySettingsChange(const NotifySettingsChange& acMessage) noexcept
 {
+    // The host turned PvP on or off while playing (/pvp): everyone hears it
+    if (acMessage.Settings.PvpEnabled != m_world.GetServerSettings().PvpEnabled)
+        m_world.GetOverlayService().SendSystemMessage(acMessage.Settings.PvpEnabled ? "PvP is on: players can hurt each other." : "PvP is off.");
+
     m_world.SetServerSettings(acMessage.Settings);
     m_dispatcher.trigger(acMessage.Settings);
 }

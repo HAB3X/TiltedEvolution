@@ -2310,6 +2310,14 @@ void CharacterService::RunRemoteUpdates() noexcept
         readyEntities.push_back(entity);
 
         spdlog::info("Applied 3D for actor, form id: {:X}, dead: {}", pActor->formID, pActor->IsDead());
+
+        // Their own game's Invisibility, which isn't applied here (Actor::SetActorValues): logged in case they don't show
+        const auto& cValues = waitingFor3D.SpawnRequest.InitialActorValues;
+        const auto cSent = cValues.ActorValuesList.find(ActorValueInfo::kInvisibility);
+        const auto cSentMax = cValues.ActorMaxValuesList.find(ActorValueInfo::kInvisibility);
+        if ((cSent != cValues.ActorValuesList.end() && cSent->second != 0.f) || (cSentMax != cValues.ActorMaxValuesList.end() && cSentMax->second != 0.f))
+            spdlog::warn("Actor {:X} has Invisibility {} (base {}) in its own game, not applied here", pActor->formID,
+                         cSent != cValues.ActorValuesList.end() ? cSent->second : 0.f, cSentMax != cValues.ActorMaxValuesList.end() ? cSentMax->second : 0.f);
     }
 
     for (auto entity : readyEntities)
@@ -2364,12 +2372,17 @@ void CharacterService::RunFactionsUpdates() const noexcept
 
 void CharacterService::RunSpawnUpdates() const noexcept
 {
-    // Moving references while the loading screen is up races the cell attach, see ProcessLeveledConforms
-    UI* pUI = UI::Get();
-    if (pUI && pUI->GetMenuOpen(BSFixedString("Loading Menu")))
+    auto invisibleView = m_world.view<RemoteComponent, InterpolationComponent, RemoteAnimationComponent, WaitingFor3D>(entt::exclude<FormIdComponent>);
+    if (invisibleView.begin() == invisibleView.end())
         return;
 
-    auto invisibleView = m_world.view<RemoteComponent, InterpolationComponent, RemoteAnimationComponent, WaitingFor3D>(entt::exclude<FormIdComponent>);
+    // Moving references while the loading screen is up races the cell attach, see ProcessLeveledConforms. Only asked
+    // when there's someone to place: this runs every frame, also while a save loads in single player.
+    static const BSFixedString s_loadingMenu("Loading Menu");
+    UI* pUI = UI::Get();
+    if (pUI && pUI->GetMenuOpen(s_loadingMenu))
+        return;
+
     Vector<entt::entity> entities(invisibleView.begin(), invisibleView.end());
 
     for (const auto entity : entities)

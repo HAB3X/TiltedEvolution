@@ -3,7 +3,7 @@ import { SettingService } from './setting.service';
 import { PerfData } from '../models/perf-data';
 import { Ping } from '../utils/party-bar';
 import { TranslocoService } from '@jsverse/transloco';
-import { AsyncSubject, BehaviorSubject, ReplaySubject, Subject } from 'rxjs';
+import { AsyncSubject, BehaviorSubject, ReplaySubject, Subject, filter, merge, take } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { Debug } from '../models/debug';
 import { PartyInfo } from '../models/party-info';
@@ -418,8 +418,9 @@ export class ClientService implements OnDestroy {
     private readonly storeService: StoreService,
   ) {
     // The game starts with every element shown; once it's ready, it gets the player's choices and their changes, so
-    // a hidden element also stops its work there
-    this.initDone.subscribe(() => {
+    // a hidden element also stops its work there. The game sends "init" only when the overlay reloads, so entering the
+    // game (sent on every load and every time the overlay opens) counts as ready too.
+    merge(this.initDone, this.inGameStateChange.pipe(filter(inGame => inGame))).pipe(take(1)).subscribe(() => {
       this.settingService.shown('nameTags').subscribe(shown => skyrimtogether.setNameTags(shown));
       this.settingService.shown('pingMarkers').subscribe(shown => skyrimtogether.setPingMarkers(shown));
       this.settingService.shown('isPartyShown').subscribe(shown => skyrimtogether.setPartyBar(shown));

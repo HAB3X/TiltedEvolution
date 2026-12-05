@@ -32,6 +32,7 @@ void ProcessHandler::OnContextCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<C
     m_pCoreObject->SetValue("answerQuestShare", CefV8Value::CreateFunction("answerQuestShare", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
     m_pCoreObject->SetValue("answerQuestCatchUp", CefV8Value::CreateFunction("answerQuestCatchUp", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
     m_pCoreObject->SetValue("setNameTags", CefV8Value::CreateFunction("setNameTags", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
+    m_pCoreObject->SetValue("togglePvp", CefV8Value::CreateFunction("togglePvp", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
     m_pCoreObject->SetValue("moderatePlayer", CefV8Value::CreateFunction("moderatePlayer", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
     m_pCoreObject->SetValue("searchLanServers", CefV8Value::CreateFunction("searchLanServers", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
     m_pCoreObject->SetValue("hostServer", CefV8Value::CreateFunction("hostServer", m_pOverlayHandler), V8_PROPERTY_ATTRIBUTE_NONE);
