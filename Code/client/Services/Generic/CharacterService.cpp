@@ -2364,6 +2364,11 @@ void CharacterService::RunFactionsUpdates() const noexcept
 
 void CharacterService::RunSpawnUpdates() const noexcept
 {
+    // Moving references while the loading screen is up races the cell attach, see ProcessLeveledConforms
+    UI* pUI = UI::Get();
+    if (pUI && pUI->GetMenuOpen(BSFixedString("Loading Menu")))
+        return;
+
     auto invisibleView = m_world.view<RemoteComponent, InterpolationComponent, RemoteAnimationComponent, WaitingFor3D>(entt::exclude<FormIdComponent>);
     Vector<entt::entity> entities(invisibleView.begin(), invisibleView.end());
 
@@ -2391,6 +2396,19 @@ void CharacterService::RunSpawnUpdates() const noexcept
                         continue;
 
                     remoteComponent.CachedRefId = pActor->formID;
+                }
+                else if (!pActor->IsTemporary())
+                {
+                    // The game loads a static reference's 3D once it's in a cell it has attached. Moving it there again
+                    // every frame restarts that, so it never got 3D, was never discovered and stayed invisible here. So
+                    // it's moved once, to where its owner has it, and then left to load.
+                    constexpr float kInPlace = 256.f;
+                    const TESObjectCELL* pCell = pActor->GetParentCellEx();
+                    const float dx = pActor->position.x - interpolationComponent.Position.x;
+                    const float dy = pActor->position.y - interpolationComponent.Position.y;
+                    const float dz = pActor->position.z - interpolationComponent.Position.z;
+                    if (pCell && pCell->IsAttached() && dx * dx + dy * dy + dz * dz < kInPlace * kInPlace)
+                        continue;
                 }
 
                 pActor->MoveTo(PlayerCharacter::Get()->parentCell, interpolationComponent.Position);

@@ -27,12 +27,16 @@ struct NameTagService
     TP_NOCOPYMOVE(NameTagService);
 
     // Tunables (kept few on purpose).
-    static constexpr float kMaxDistance = 3000.f;
-    static constexpr float kFadeDistance = 2000.f;
+    // A tag starts fading at about 11 m and is gone at about 21 m (Skyrim units, ~70 per metre)
+    static constexpr float kMaxDistance = 1500.f;
+    static constexpr float kFadeDistance = 800.f;
     static constexpr float kNearBypassDistance = 600.f;
     static constexpr float kVerticalOffset = 24.f;
     static constexpr float kForwardOffset = 10.f;
-    static constexpr float kScale = 1.f;
+    // Smaller than the overlay's own text, so the tag doesn't cover the player it names
+    static constexpr float kScale = 0.72f;
+    // The whole tag is drawn see-through, also up close
+    static constexpr float kMaxAlpha = 0.8f;
     static constexpr float kVisibilityEpsilon = 1e-3f;
 
     // The player's choice (/nametags in chat)

@@ -7,14 +7,17 @@
 
 #include <World.h>
 
+#include <Events/DisconnectedEvent.h>
 #include <Events/PartyJoinedEvent.h>
 #include <Events/UpdateEvent.h>
 #include <Services/OverlayService.h>
+#include <Services/PartyService.h>
 
 #include <Messages/HostWorldStateRequest.h>
 #include <Messages/NotifyHostWorldRequested.h>
 #include <Messages/NotifyHostWorldState.h>
 #include <Messages/RequestHostWorld.h>
+#include <Messages/TeleportCommandRequest.h>
 
 #include <Actor.h>
 #include <Forms/BGSLocation.h>
@@ -22,12 +25,20 @@
 #include <Games/Overrides.h>
 #include <Games/TES.h>
 #include <Games/Skyrim/SaveLoad.h>
+#include <Games/Skyrim/Interface/UI.h>
+#include <Games/Skyrim/Misc/BSFixedString.h>
 
 namespace
 {
 constexpr char kOwnWorldSave[] = "BeforeHostWorld";
 // How long to wait for the player to be free to save (not in combat or a menu)
 constexpr std::chrono::seconds kOwnWorldSaveTimeout{60};
+// How long a member waits for the host's world before it reports its quests again anyway
+constexpr std::chrono::seconds kWorldWaitTimeout{120};
+// How long after switching to the host's world the member sends no quest updates (the switch's events come in late)
+constexpr std::chrono::seconds kMuteQuestUpdates{30};
+// How long after a member asked for its world the host doesn't start quests for it (it answers, saves and switches)
+constexpr std::chrono::seconds kMemberTakingOver{150};
 
 bool IsCompleted(const TESQuest* apQuest) noexcept
 {
@@ -58,7 +69,24 @@ HostWorldService::HostWorldService(World& aWorld, entt::dispatcher& aDispatcher,
     , m_updateConnection(aDispatcher.sink<UpdateEvent>().connect<&HostWorldService::OnUpdate>(this))
     , m_hostWorldRequestedConnection(aDispatcher.sink<NotifyHostWorldRequested>().connect<&HostWorldService::OnHostWorldRequested>(this))
     , m_hostWorldStateConnection(aDispatcher.sink<NotifyHostWorldState>().connect<&HostWorldService::OnHostWorldState>(this))
+    , m_disconnectedConnection(aDispatcher.sink<DisconnectedEvent>().connect<&HostWorldService::OnDisconnected>(this))
 {
+}
+
+void HostWorldService::OnDisconnected(const DisconnectedEvent&) noexcept
+{
+    // An offer left open, a save or a move belong to the server that's gone. m_appliedThisSession stays: the game is
+    // the host's world now, whichever server comes next.
+    if (m_pending || m_savingOwnWorld)
+        spdlog::info("[HostWorld]: disconnected before the host's world was applied, dropping it");
+    if (m_savingOwnWorld)
+        BGSSaveLoadManager::CancelQueuedSave();
+    m_pending.reset();
+    m_heldTeleport.reset();
+    m_teleportFallback.reset();
+    m_savingOwnWorld = false;
+    m_waitingForWorld = false;
+    m_memberTakingOverUntil = {};
 }
 
 void HostWorldService::OnPartyJoined(const PartyJoinedEvent& acEvent) noexcept
@@ -72,6 +100,16 @@ void HostWorldService::OnPartyJoined(const PartyJoinedEvent& acEvent) noexcept
 
 void HostWorldService::OnUpdate(const UpdateEvent&) noexcept
 {
+    // The move to the host loads the area, and scripts waiting for it run once it's loaded: the mute lasts until
+    // kMuteQuestUpdates after the loading screen
+    const auto cNow = std::chrono::steady_clock::now();
+    if (cNow < m_muteQuestUpdatesUntil)
+    {
+        UI* pUI = UI::Get();
+        if (pUI && pUI->GetMenuOpen(BSFixedString("Loading Menu")))
+            m_muteQuestUpdatesUntil = cNow + kMuteQuestUpdates;
+    }
+
     if (!m_savingOwnWorld)
         return;
 
@@ -99,8 +137,12 @@ void HostWorldService::OnUpdate(const UpdateEvent&) noexcept
 void HostWorldService::RequestWorld() noexcept
 {
     spdlog::info("[HostWorld]: asking for the host's world");
-    if (m_transport.Send(RequestHostWorld{}))
+    m_waitingForWorld = m_transport.Send(RequestHostWorld{});
+    if (m_waitingForWorld)
+    {
+        m_waitingForWorldDeadline = std::chrono::steady_clock::now() + kWorldWaitTimeout;
         ReportSync("requesting");
+    }
 }
 
 void HostWorldService::ReportSync(const char* apStep, uint32_t aQuests, uint32_t aPlaces, uint32_t aPeople) const noexcept
@@ -115,6 +157,8 @@ void HostWorldService::ReportSync(const char* apStep, uint32_t aQuests, uint32_t
 
 void HostWorldService::OnHostWorldRequested(const NotifyHostWorldRequested& acMessage) noexcept
 {
+    m_memberTakingOverUntil = std::chrono::steady_clock::now() + kMemberTakingOver;
+
     HostWorldStateRequest response;
     response.PlayerId = acMessage.PlayerId;
     response.State = CollectWorld();
@@ -157,6 +201,7 @@ void HostWorldService::OnHostWorldState(const NotifyHostWorldState& acMessage) n
                  acMessage.State.RunningQuests.Entries.size(), acMessage.State.CompletedQuests.Entries.size(), acMessage.State.ClearedLocations.size(),
                  acMessage.State.DeadUniqueActors.size());
     m_pending = acMessage;
+    m_waitingForWorld = false;
     ReportSync("received");
 
     // Rejoining in the same session: the game is the host's world already, the joiner said yes to it
@@ -205,12 +250,43 @@ void HostWorldService::Answer(bool aJoin) noexcept
     m_ownWorldSaveDeadline = std::chrono::steady_clock::now() + kOwnWorldSaveTimeout;
 }
 
+bool HostWorldService::IsTakingOver() const noexcept
+{
+    const auto cNow = std::chrono::steady_clock::now();
+    return m_pending || m_savingOwnWorld || (m_waitingForWorld && cNow < m_waitingForWorldDeadline) || cNow < m_muteQuestUpdatesUntil;
+}
+
+bool HostWorldService::IsMutingQuestUpdates() const noexcept
+{
+    return m_pending || m_savingOwnWorld || std::chrono::steady_clock::now() < m_muteQuestUpdatesUntil;
+}
+
+bool HostWorldService::IsMemberTakingOver() const noexcept
+{
+    return std::chrono::steady_clock::now() < m_memberTakingOverUntil;
+}
+
 bool HostWorldService::HoldTeleport(const TeleportCommandResponse& acTeleport) noexcept
 {
-    if (!m_pending)
-        return false;
-    m_heldTeleport = acTeleport;
-    return true;
+    if (m_pending)
+    {
+        m_heldTeleport = acTeleport;
+        return true;
+    }
+
+    // The answer to asking where the host is now (ApplyPending): empty when the server couldn't place the host
+    if (m_teleportFallback)
+    {
+        const TeleportCommandResponse cFallback = std::move(*m_teleportFallback);
+        m_teleportFallback.reset();
+        if (!acTeleport.CellId && !acTeleport.WorldSpaceId)
+        {
+            spdlog::info("[HostWorld]: the server couldn't say where the host is now, going where it was");
+            m_world.ctx().at<CommandService>().MoveTo(cFallback);
+            return true;
+        }
+    }
+    return false;
 }
 
 void HostWorldService::ApplyPending() noexcept
@@ -220,6 +296,8 @@ void HostWorldService::ApplyPending() noexcept
 
     const NotifyHostWorldState cWorld = std::move(*m_pending);
     m_pending.reset();
+    // Before anything changes: the quest events of the switch are sent from later frames
+    m_muteQuestUpdatesUntil = std::chrono::steady_clock::now() + kMuteQuestUpdates;
     ReportSync("applying");
 
     const uint32_t cQuests = ApplyQuests(cWorld.State, Mode::Apply);
@@ -230,13 +308,21 @@ void HostWorldService::ApplyPending() noexcept
     m_world.GetOverlayService().SendSystemMessage(fmt::format("You're in {}'s world: {} quests, {} cleared or uncleared places and {} people changed to match it.",
                                                               cWorld.HostName.c_str(), cQuests, cLocations, cActors));
 
-    // The server sent the host's place with the world; go there now
+    // The server sent the host's place with the world, but the joiner's yes and save took a while and the host may have
+    // moved on since: ask where the host is now (the answer comes in after m_pending is gone, so it moves us at once),
+    // and only fall back on the place sent with the world if that can't be asked
     if (m_heldTeleport)
     {
         ReportSync("travelling", cQuests, cLocations, cActors);
         const TeleportCommandResponse cTeleport = std::move(*m_heldTeleport);
         m_heldTeleport.reset();
-        m_world.ctx().at<CommandService>().MoveTo(cTeleport);
+
+        TeleportCommandRequest request;
+        request.TargetPlayer = cWorld.HostName;
+        if (m_transport.Send(request))
+            m_teleportFallback = cTeleport;
+        else
+            m_world.ctx().at<CommandService>().MoveTo(cTeleport);
     }
     ReportSync("done", cQuests, cLocations, cActors);
 }

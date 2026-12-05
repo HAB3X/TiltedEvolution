@@ -172,12 +172,12 @@ void NameTagService::OnDraw() noexcept
         if (distance > kMaxDistance)
             continue;
 
-        float alpha = 1.f;
+        float alpha = kMaxAlpha;
         if (distance > kFadeDistance)
         {
             const float fadeSpan = std::max(kMaxDistance - kFadeDistance, 1.f);
             const float fadeT = Clamp01((distance - kFadeDistance) / fadeSpan);
-            alpha = 1.f - SmoothStep(0.f, 1.f, fadeT);
+            alpha = kMaxAlpha * (1.f - SmoothStep(0.f, 1.f, fadeT));
         }
         alpha *= Clamp01(1.f - std::max(depth - 0.95f, 0.f) * 4.f);
         if (alpha <= 0.01f)
@@ -191,8 +191,8 @@ void NameTagService::OnDraw() noexcept
         const ImVec2 nameTextSize = font ? font->CalcTextSizeA(nameFontSize, FLT_MAX, 0.f, displayName.c_str(), displayName.c_str() + displayName.size()) : ImVec2(static_cast<float>(displayName.size()) * nameFontSize * 0.5f, nameFontSize);
         const ImVec2 levelTextSize = font ? font->CalcTextSizeA(levelFontSize, FLT_MAX, 0.f, levelText.c_str(), levelText.c_str() + levelText.size()) : ImVec2(static_cast<float>(levelText.size()) * levelFontSize * 0.5f, levelFontSize);
 
-        const float paddingX = 14.f * kScale;
-        const float paddingY = 6.f * kScale;
+        const float paddingX = 8.f * kScale;
+        const float paddingY = 3.f * kScale;
         const float textColumnWidth = std::max(nameTextSize.x, levelTextSize.x);
         const float textColumnHeight = nameTextSize.y + 4.f * kScale + levelTextSize.y;
         const float totalWidth = textColumnWidth + paddingX * 2.f;
@@ -201,11 +201,12 @@ void NameTagService::OnDraw() noexcept
         ImVec2 topLeft(screenPos.x - totalWidth * 0.5f, screenPos.y - totalHeight * 0.5f);
         ImVec2 bottomRight(screenPos.x + totalWidth * 0.5f, screenPos.y + totalHeight * 0.5f);
 
-        const ImU32 bgColor = ColorWithAlpha(ImVec4(0.f, 0.f, 0.f, 0.65f), alpha);
-        drawList->AddRectFilled(topLeft, bottomRight, bgColor, 6.f);
+        // A light backing that keeps the text readable without a solid box over the world
+        const ImU32 bgColor = ColorWithAlpha(ImVec4(0.f, 0.f, 0.f, 0.3f), alpha);
+        drawList->AddRectFilled(topLeft, bottomRight, bgColor, 4.f);
 
-        const ImU32 borderColor = isPartyMember ? ColorWithAlpha(ImVec4(1.f, 0.82f, 0.35f, 0.9f), alpha) : ColorWithAlpha(ImVec4(1.f, 1.f, 1.f, 0.35f), alpha);
-        drawList->AddRect(topLeft, bottomRight, borderColor, 6.f);
+        const ImU32 borderColor = isPartyMember ? ColorWithAlpha(ImVec4(1.f, 0.82f, 0.35f, 0.35f), alpha) : ColorWithAlpha(ImVec4(1.f, 1.f, 1.f, 0.15f), alpha);
+        drawList->AddRect(topLeft, bottomRight, borderColor, 4.f);
 
         ImVec2 namePos(topLeft.x + paddingX, topLeft.y + paddingY + (textColumnHeight - nameTextSize.y - 4.f * kScale - levelTextSize.y) * 0.5f);
         ImVec2 levelPos(namePos.x, namePos.y + nameTextSize.y + 4.f * kScale);

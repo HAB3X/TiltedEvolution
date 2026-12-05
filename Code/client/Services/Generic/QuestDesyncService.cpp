@@ -1,5 +1,6 @@
 #include <Services/QuestDesyncService.h>
 
+#include <Services/HostWorldService.h>
 #include <Services/OverlayService.h>
 #include <Services/PartyService.h>
 #include <Services/QuestService.h>
@@ -18,6 +19,8 @@
 namespace
 {
 constexpr std::chrono::seconds kReportInterval{60};
+// A host world joiner's first report waits this long after taking over the host's world, for the scripts it started to settle
+constexpr std::chrono::seconds kHostWorldSettle{30};
 // The chat names this many quests, and counts the rest
 constexpr size_t kNamedQuests = 5;
 
@@ -28,6 +31,16 @@ std::string QuestName(const GameId& acId) noexcept
     if (!pQuest)
         return fmt::format("{:X}:{:X}", acId.ModId, acId.BaseId);
     return QuestService::GetName(pQuest);
+}
+
+// The first kNamedQuests quests' names, and how many more there are
+std::string QuestNames(const Vector<GameId>& acQuests, size_t& aMore) noexcept
+{
+    std::string names;
+    for (size_t i = 0; i < acQuests.size() && i < kNamedQuests; ++i)
+        names += (i ? ", " : "") + QuestName(acQuests[i]);
+    aMore = acQuests.size() > kNamedQuests ? acQuests.size() - kNamedQuests : 0;
+    return names;
 }
 
 // The leader's stages this game can take: the quests completed here stay completed, taking an earlier stage would
@@ -65,6 +78,13 @@ void QuestDesyncService::OnQuestSharing(const NotifyPartyQuestSharing&) noexcept
 void QuestDesyncService::OnUpdate(const UpdateEvent&) noexcept
 {
     const auto cNow = std::chrono::steady_clock::now();
+    // A joiner taking over the host's world reports once that's applied and its scripts have settled: before that its
+    // quests are still its own world's, and the server compared them with the host's (55 "differences" on joining)
+    if (m_world.ctx().at<HostWorldService>().IsTakingOver())
+    {
+        m_nextReport = cNow + kHostWorldSettle;
+        return;
+    }
     if (cNow < m_nextReport || !m_transport.IsOnline() || !m_world.GetPartyService().IsInParty())
         return;
     m_nextReport = cNow + kReportInterval;
@@ -79,25 +99,54 @@ void QuestDesyncService::OnUpdate(const UpdateEvent&) noexcept
 
 void QuestDesyncService::OnQuestDesync(const NotifyQuestDesync& acMessage) noexcept
 {
-    std::string names;
-    for (size_t i = 0; i < acMessage.Quests.size() && i < kNamedQuests; ++i)
-        names += (i ? ", " : "") + QuestName(acMessage.Quests[i]);
-    const size_t cMore = acMessage.Quests.size() > kNamedQuests ? acMessage.Quests.size() - kNamedQuests : 0;
-    spdlog::warn("[QuestDesync]: {} shared quests differ from {}'s: {}{}", acMessage.Quests.size(), acMessage.OtherPlayer.c_str(), names,
-                 cMore ? fmt::format(" and {} more", cMore) : "");
+    size_t more = 0;
+    const std::string cAllNames = QuestNames(acMessage.Quests, more);
+    spdlog::warn("[QuestDesync]: {} shared quests differ from {}'s: {}{}", acMessage.Quests.size(), acMessage.OtherPlayer.c_str(), cAllNames,
+                 more ? fmt::format(" and {} more", more) : "");
+
+    // Only the member repairs, with the leader's stages; a later notice replaces what an earlier one offered. Each quest
+    // is counted on its own, so the offer only has the quests the repair changes.
+    m_repair.Entries.clear();
+    if (acMessage.OtherIsLeader)
+    {
+        auto& questService = m_world.ctx().at<QuestService>();
+        for (const QuestLog::Entry& cEntry : StagesToTake(acMessage.LeaderStages).Entries)
+        {
+            QuestLog one;
+            one.Entries.push_back(cEntry);
+            if (questService.TakeStages(one, false, false) != 0)
+                m_repair.Entries.push_back(cEntry);
+        }
+    }
+
+    // In a host world some differences are on purpose and nobody can repair them: the host keeps its completed quests
+    // and won't restart the ones it doesn't run (QuestService::OnQuestUpdate), the joiner keeps those it completed in
+    // its own world. The chat names only what the member can repair, and for the host only what runs in its world.
+    Vector<GameId> quests = acMessage.Quests;
+    if (m_world.GetServerSettings().HostWorld)
+    {
+        std::erase_if(quests,
+                      [this, &acMessage](const GameId& acId)
+                      {
+                          if (acMessage.OtherIsLeader)
+                              return std::none_of(m_repair.Entries.begin(), m_repair.Entries.end(), [&acId](const QuestLog::Entry& acEntry) { return acEntry.Id == acId; });
+                          TESQuest* pQuest = Cast<TESQuest>(TESForm::GetById(m_world.GetModSystem().GetGameId(acId)));
+                          return !pQuest || pQuest->IsStopped() || pQuest->IsCompleted();
+                      });
+        if (quests.empty())
+        {
+            spdlog::info("[QuestDesync]: none of them is a desync in the host world, not telling the chat");
+            return;
+        }
+    }
+    const std::string cNames = QuestNames(quests, more);
 
     auto pArguments = CefListValue::Create();
     pArguments->SetString(0, acMessage.OtherPlayer.c_str());
     pArguments->SetBool(1, acMessage.OtherIsLeader);
-    pArguments->SetString(2, names);
-    pArguments->SetInt(3, static_cast<int>(cMore));
-
-    // Only the member repairs, with the leader's stages; a later notice replaces what an earlier one offered
-    m_repair = acMessage.OtherIsLeader ? StagesToTake(acMessage.LeaderStages) : QuestLog{};
-    const uint32_t cRepairable = m_repair.Entries.empty() ? 0 : m_world.ctx().at<QuestService>().TakeStages(m_repair, false, false);
-    if (cRepairable == 0)
-        m_repair.Entries.clear();
-    pArguments->SetInt(4, static_cast<int>(cRepairable));
+    pArguments->SetString(2, cNames);
+    pArguments->SetInt(3, static_cast<int>(more));
+    pArguments->SetInt(4, static_cast<int>(m_repair.Entries.size()));
     m_world.GetOverlayService().GetOverlayApp()->ExecuteAsync("questDesync", pArguments);
 }
 

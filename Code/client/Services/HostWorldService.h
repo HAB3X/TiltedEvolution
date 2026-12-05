@@ -11,6 +11,7 @@
 struct World;
 struct TransportService;
 struct PartyJoinedEvent;
+struct DisconnectedEvent;
 struct UpdateEvent;
 struct NotifyHostWorldRequested;
 struct NotifyHostWorldState;
@@ -38,12 +39,23 @@ protected:
     void OnUpdate(const UpdateEvent& acEvent) noexcept;
     void OnHostWorldRequested(const NotifyHostWorldRequested& acMessage) noexcept;
     void OnHostWorldState(const NotifyHostWorldState& acMessage) noexcept;
+    void OnDisconnected(const DisconnectedEvent& acEvent) noexcept;
 
 public:
     // The joiner's answer to the offer: join the host's world (saving their own first), or keep theirs and leave
     void Answer(bool aJoin) noexcept;
     // While the offer is open, the server's move to the host waits for the answer: true when held
     bool HoldTeleport(const TeleportCommandResponse& acTeleport) noexcept;
+    // A member whose game is asking for, being offered or switching to the host's world: its quests are still its own
+    // world's, so it doesn't report them for the desync check
+    [[nodiscard]] bool IsTakingOver() const noexcept;
+    // On the member, while and just after its game switches to the host's world: the quest events that switch fires
+    // (its own quests stopping, the host's stages coming in, scripts they start) are its own world's or echoes of the
+    // host's, and sent to the host they'd restart quests there (Alternate Start's, which moved or crashed the host)
+    [[nodiscard]] bool IsMutingQuestUpdates() const noexcept;
+    // On the host, for a while after a member asked for its world: that member's quest updates may still be its own
+    // world's, so quests that aren't running here aren't started for them
+    [[nodiscard]] bool IsMemberTakingOver() const noexcept;
 
 protected:
 
@@ -72,6 +84,14 @@ private:
     // The host's world, offered and not answered or applied yet
     std::optional<NotifyHostWorldState> m_pending;
     std::optional<TeleportCommandResponse> m_heldTeleport;
+    // The host's place sent with its world, used if asking where the host is now comes back empty
+    std::optional<TeleportCommandResponse> m_teleportFallback;
+    // Asked for the host's world and not offered it yet, up to this time
+    bool m_waitingForWorld{false};
+    std::chrono::steady_clock::time_point m_waitingForWorldDeadline{};
+    // See IsMutingQuestUpdates and IsMemberTakingOver
+    std::chrono::steady_clock::time_point m_muteQuestUpdatesUntil{};
+    std::chrono::steady_clock::time_point m_memberTakingOverUntil{};
     // Waiting for the save of the member's own world, up to this time
     bool m_savingOwnWorld{false};
     std::chrono::steady_clock::time_point m_ownWorldSaveDeadline{};
@@ -82,4 +102,5 @@ private:
     entt::scoped_connection m_updateConnection;
     entt::scoped_connection m_hostWorldRequestedConnection;
     entt::scoped_connection m_hostWorldStateConnection;
+    entt::scoped_connection m_disconnectedConnection;
 };

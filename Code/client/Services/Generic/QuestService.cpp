@@ -8,6 +8,7 @@
 
 #include <Services/QuestService.h>
 #include <Services/QuestSharingService.h>
+#include <Services/HostWorldService.h>
 #include <Services/ImguiService.h>
 #include <Services/OverlayService.h>
 #include <Services/TransportService.h>
@@ -158,6 +159,12 @@ BSTEventResult QuestService::OnEvent(const TESQuestStartStopEvent* apEvent, cons
         m_world.GetRunner().Queue(
             [&, formId = pQuest->formID, stageId = pQuest->currentStage, stopped = pQuest->IsStopped(), type = pQuest->type]()
             {
+                if (m_world.ctx().at<HostWorldService>().IsMutingQuestUpdates())
+                {
+                    spdlog::info("Not sending the {} of quest {:X}: switching to the host's world", stopped ? "stop" : "start", formId);
+                    return;
+                }
+
                 GameId Id;
                 auto& modSys = m_world.GetModSystem();
                 if (modSys.GetServerModId(formId, Id))
@@ -214,6 +221,12 @@ BSTEventResult QuestService::OnEvent(const TESQuestStageEvent* apEvent, const Ev
         m_world.GetRunner().Queue(
             [&, formId = apEvent->formId, stageId = apEvent->stageId, type = pQuest->type]()
             {
+                if (m_world.ctx().at<HostWorldService>().IsMutingQuestUpdates())
+                {
+                    spdlog::info("Not sending stage {} of quest {:X}: switching to the host's world", stageId, formId);
+                    return;
+                }
+
                 GameId Id;
                 auto& modSys = m_world.GetModSystem();
                 if (modSys.GetServerModId(formId, Id))
@@ -537,12 +550,22 @@ void QuestService::OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept
         return;
     }
 
-    // Nor does a joiner restart a quest the host already ran and stopped without completing it, such as the joiner's own
-    // start quest (Alternate Start's, at the stage of the start the joiner picked): its scripts would run again in the
-    // host's world. Quests the host never ran still come over, so a quest a member starts is shared as before.
-    if (cIsStartOrStage && cIsHost && pQuest->IsStopped() && pQuest->alreadyRun)
+    // Nor does a joiner taking over the host's world start a quest that isn't running here: its updates from then are
+    // its own world's, such as its own start quest (Alternate Start's, at the stage of the start it picked), whose
+    // scripts would run again here and move or crash the host. Once it's in the host's world, a quest a member starts
+    // comes over as before.
+    if (cIsStartOrStage && cIsHost && pQuest->IsStopped() && m_world.ctx().at<HostWorldService>().IsMemberTakingOver())
     {
-        spdlog::info("Remote quest {:X} already ran and stopped here and this is the host's world, ignoring stage {}", formId, aUpdate.Stage);
+        spdlog::info("Remote quest {:X} isn't running in the host's world and a member is taking it over, ignoring stage {}", formId, aUpdate.Stage);
+        return;
+    }
+
+    // A quest running here is started already. Another game's start of it (often the echo of a stage it took from here)
+    // would set its start stage again and run that stage's script over, such as Unbound's opening that Alternate Start
+    // skips.
+    if (aUpdate.Status == NotifyQuestUpdate::Started && !pQuest->IsStopped())
+    {
+        spdlog::info("Remote quest {:X} is running here already, ignoring its start at stage {}", formId, aUpdate.Stage);
         return;
     }
 
@@ -584,6 +607,13 @@ void QuestService::OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept
     {
     case NotifyQuestUpdate::Started:
     {
+        // Setting a stage that counts as reached (stage 0 of a quest that never ran) doesn't start it, so start it first.
+        // Never a quest completed here: that would replay its scripts and rewards.
+        if (pQuest->IsStopped() && !pQuest->IsCompleted())
+        {
+            bool started = false;
+            pQuest->EnsureQuestStarted(started, true);
+        }
         pQuest->ScriptSetStage(aUpdate.Stage);
         pQuest->SetActive(true);
         bResult = true;
@@ -634,8 +664,11 @@ uint32_t QuestService::TakeStages(const QuestLog& acStages, bool aCompleted, boo
         update.Stage = entry.Stage;
         update.Status = NotifyQuestUpdate::StageUpdate;
         update.ClientQuestType = static_cast<uint8_t>(pQuest->type);
-        // Counted when the quest isn't there yet: the update itself skips stages that were already reached
-        if (aCompleted || pQuest->IsStopped() || !pQuest->IsStageReached(entry.Stage))
+        // Counted only when OnQuestUpdate acts on it: it skips stages already reached, also on a stopped quest (which then
+        // stays stopped), and never restarts a run once quest completed here. Counting those offered a Repair that changed
+        // nothing, and the next notice offered it again.
+        const bool cRunOnceDone = (pQuest->flags & TESQuest::Flags::RunOnce) && pQuest->IsCompleted();
+        if (!cRunOnceDone && !pQuest->IsStageReached(entry.Stage))
             ++changed;
         if (aApply)
             OnQuestUpdate(update);
