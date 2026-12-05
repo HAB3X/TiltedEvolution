@@ -3,6 +3,7 @@
 #include "Structs/ActorData.h"
 
 struct ActorAddedEvent;
+struct TESObjectCELL;
 struct ActorRemovedEvent;
 struct UpdateEvent;
 struct ConnectedEvent;
@@ -96,6 +97,10 @@ struct CharacterService
 private:
     // Returns false when the actor was not moved
     bool MoveActor(const Actor* apActor, const GameId& acWorldSpaceId, const GameId& acCellId, const Vector3_NetQuantize& acPosition) const noexcept;
+    // The attached exterior cell under (aX, aY) in the player's worldspace, nullptr outside the loaded grid or indoors
+    [[nodiscard]] TESObjectCELL* GetLoadedExteriorCellAt(float aX, float aY) const noexcept;
+    // Places a remote actor in the cell it stands in, see GetLoadedExteriorCellAt, else in the player's cell
+    void MoveToCellAt(const Actor* apActor, const glm::vec3& acPosition) const noexcept;
 
     void RequestServerAssignment(entt::entity aEntity) const noexcept;
     void CancelServerAssignment(entt::entity aEntity, uint32_t aFormId) const noexcept;

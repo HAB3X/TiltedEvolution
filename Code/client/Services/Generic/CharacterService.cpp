@@ -740,7 +740,7 @@ void CharacterService::OnCharacterSpawn(const CharacterSpawnRequest& acMessage) 
 
     pActor->rotation.x = acMessage.Rotation.x;
     pActor->rotation.z = acMessage.Rotation.y;
-    pActor->MoveTo(PlayerCharacter::Get()->parentCell, acMessage.Position);
+    MoveToCellAt(pActor, acMessage.Position);
     pActor->SetActorValues(acMessage.InitialActorValues);
 
     pActor->GetExtension()->SetPlayer(acMessage.IsPlayer);
@@ -790,6 +790,11 @@ void CharacterService::OnReferencesMoveRequest(const ServerReferencesMoveRequest
     // network jitter and make every remote actor play further behind for seconds.
     const double cArrivalTime = m_transport.GetMessageReceiveTime();
 
+    // Moving references while the loading screen is up races the cell attach, see ProcessLeveledConforms
+    static const BSFixedString s_loadingMenu("Loading Menu");
+    const UI* pUI = UI::Get();
+    const bool cIsLoading = pUI && pUI->GetMenuOpen(s_loadingMenu);
+
     auto view = m_world.view<RemoteComponent, InterpolationComponent>();
 
     for (const auto& [serverId, movement] : acMessage.Updates)
@@ -811,6 +816,31 @@ void CharacterService::OnReferencesMoveRequest(const ServerReferencesMoveRequest
         point.LookOffset = movement.LookOffset;
 
         InterpolationSystem::AddPoint(interpolationComponent, std::move(point), cArrivalTime);
+
+        // The game moves an actor into the next exterior cell from its movement update, which remote actors skip
+        // (HookActorProcess), so their parent cell stayed where they were placed while the owner walked them on. Copies
+        // standing outside their parent cell were invisible here yet could hit and be hit (likely culled with that cell,
+        // not confirmed in the engine). Follow the owner's exterior cell; interiors change through OnNotifyActorTeleport.
+        // Adapted from Mariagrazia Grasso's ffc8894c6 "fix(sync): reconcile remote actor cells" (Marygraceee fork).
+        const auto* pFormIdComponent = m_world.try_get<FormIdComponent>(*itor);
+        if (cIsLoading || !movement.WorldSpaceId || !pFormIdComponent || m_world.all_of<WaitingFor3D>(*itor))
+            continue;
+
+        const Actor* pActor = Cast<Actor>(TESForm::GetById(pFormIdComponent->Id));
+        const TESObjectCELL* pCurrentCell = pActor ? pActor->GetParentCellEx() : nullptr;
+        const auto& modSystem = m_world.GetModSystem();
+        // Another worldspace is a teleport, not a walk across a cell border
+        if (!pCurrentCell || !pCurrentCell->worldspace || pCurrentCell->worldspace->formID != modSystem.GetGameId(movement.WorldSpaceId) ||
+            pCurrentCell->formID == modSystem.GetGameId(movement.CellId))
+            continue;
+
+        TESObjectCELL* pCell = GetLoadedExteriorCellAt(movement.Position.x, movement.Position.y);
+        if (!pCell || pCell == pCurrentCell)
+            continue;
+
+        spdlog::info("Moved remote actor {:X} from cell {:X} into its owner's cell {:X}", pActor->formID, pCurrentCell->formID, pCell->formID);
+        // Its own position: the owner's snapshot is ahead of playback, interpolation gets it there
+        pActor->MoveTo(pCell, pActor->position);
     }
 }
 
@@ -1571,6 +1601,40 @@ bool CharacterService::MoveActor(const Actor* apActor, const GameId& acWorldSpac
     return true;
 }
 
+TESObjectCELL* CharacterService::GetLoadedExteriorCellAt(const float aX, const float aY) const noexcept
+{
+    TESWorldSpace* pWorldSpace = PlayerCharacter::Get()->GetWorldSpace();
+    const TES* pTES = TES::Get();
+    if (!pWorldSpace || !pTES)
+        return nullptr;
+
+    // Only cells this client already has attached: loading others crashed, see MoveActor
+    const GridCellCoords cCoordinates = GridCellCoords::CalculateGridCellCoords(aX, aY);
+    if (!GridCellCoords::IsCellInGridCell(cCoordinates, GridCellCoords(pTES->centerGridX, pTES->centerGridY), false))
+        return nullptr;
+
+    TESObjectCELL* pCell = pWorldSpace->LoadCell(cCoordinates.X, cCoordinates.Y);
+    return pCell && pCell->IsAttached() ? pCell : nullptr;
+}
+
+void CharacterService::MoveToCellAt(const Actor* apActor, const glm::vec3& acPosition) const noexcept
+{
+    // Remote actors used to all go into the player's cell, wherever they stood. A copy outside its parent cell is
+    // invisible here (see OnReferencesMoveRequest) and standing NPCs send no movement that would correct it.
+    // Same placement as Mariagrazia Grasso's a4260dc77 "fix(sync): place remote NPCs in their world cells", from the
+    // position since spawn requests carry no worldspace in this protocol.
+    TESObjectCELL* pCell = GetLoadedExteriorCellAt(acPosition.x, acPosition.y);
+    if (!pCell)
+    {
+        // Indoors the server only spawns actors in the player's own cell
+        pCell = PlayerCharacter::Get()->parentCell;
+        if (PlayerCharacter::Get()->GetWorldSpace())
+            spdlog::info(__FUNCTION__ ": actor {:X} at ({}, {}) is outside the loaded cells, placed in the player's cell", apActor->formID, acPosition.x, acPosition.y);
+    }
+
+    apActor->MoveTo(pCell, acPosition);
+}
+
 void CharacterService::ProcessNewEntity(entt::entity aEntity) const noexcept
 {
     if (!m_transport.IsOnline())
@@ -1936,7 +2000,7 @@ Actor* CharacterService::CreateCharacterForEntity(entt::entity aEntity) const no
     pActor->GetExtension()->SetRemote(true);
     pActor->rotation.x = acMessage.Rotation.x;
     pActor->rotation.z = acMessage.Rotation.y;
-    pActor->MoveTo(PlayerCharacter::Get()->parentCell, pInterpolationComponent->Position);
+    MoveToCellAt(pActor, pInterpolationComponent->Position);
     pActor->SetActorValues(acMessage.InitialActorValues);
 
     pActor->GetExtension()->SetPlayer(acMessage.IsPlayer);
@@ -2424,7 +2488,7 @@ void CharacterService::RunSpawnUpdates() const noexcept
                         continue;
                 }
 
-                pActor->MoveTo(PlayerCharacter::Get()->parentCell, interpolationComponent.Position);
+                MoveToCellAt(pActor, interpolationComponent.Position);
             }
         }
     }
