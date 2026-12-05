@@ -537,6 +537,15 @@ void QuestService::OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept
         return;
     }
 
+    // Nor does a joiner restart a quest the host already ran and stopped without completing it, such as the joiner's own
+    // start quest (Alternate Start's, at the stage of the start the joiner picked): its scripts would run again in the
+    // host's world. Quests the host never ran still come over, so a quest a member starts is shared as before.
+    if (cIsStartOrStage && cIsHost && pQuest->IsStopped() && pQuest->alreadyRun)
+    {
+        spdlog::info("Remote quest {:X} already ran and stopped here and this is the host's world, ignoring stage {}", formId, aUpdate.Stage);
+        return;
+    }
+
     if (aUpdate.Status == NotifyQuestUpdate::StageUpdate && pQuest->IsStageReached(aUpdate.Stage))
     {
         spdlog::info("Remote quest {:X} already reached stage {}, current stage: {}", formId, aUpdate.Stage, pQuest->currentStage);
